@@ -5,6 +5,8 @@ on:
   schedule:
     - cron: '45 8 * * 1-5'     # 周一到周五，UTC 08:45 = 北京时间 16:45
   
+    - cron: '23 9 * * 1-5'     # 北京时间 17:23 检查当天是否漏跑
+
   # 手动触发
   workflow_dispatch:
     inputs:
@@ -33,7 +35,51 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  daily_gate:
+    name: 检查当天联动是否已启动
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      proceed: ${{ steps.check.outputs.proceed }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SCHEDULED: ${{ github.event_name == 'schedule' }}
+          MARK_MANUAL: ${{ github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch && inputs.mode == 'full' && inputs.auto_select }}
+        run: |
+          set -euo pipefail
+          echo "proceed=true" >> "$GITHUB_OUTPUT"
+          if [[ "$SCHEDULED" != true && "$MARK_MANUAL" != true ]]; then exit 0; fi
+          day=$(TZ=Asia/Shanghai date +%F)
+          marker="daily-analysis-started-$day"
+          count=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$marker&per_page=1" --jq '.total_count')
+          if [[ "$count" =~ ^[1-9][0-9]*$ ]]; then
+            if [[ "$SCHEDULED" == true ]]; then
+              echo "当天已有联动运行，跳过本次自动分析。" >> "$GITHUB_STEP_SUMMARY"
+              echo "proceed=false" >> "$GITHUB_OUTPUT"
+            fi
+          elif [[ "$count" == 0 ]]; then
+            echo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > daily-run.txt
+            echo "marker=$marker" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::无法确定当天的运行记录"
+            exit 1
+          fi
+
+      - name: 登记当天联动运行
+        if: steps.check.outputs.marker != ''
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ steps.check.outputs.marker }}
+          path: daily-run.txt
+          if-no-files-found: error
+          retention-days: 3
+
   analyze:
+    needs: daily_gate
+    if: needs.daily_gate.outputs.proceed == 'true'
     runs-on: ubuntu-latest
     # 兼容误将 STOCK_LIST 配到同名 Environment variables 的场景；
     # 推荐位置仍是 Settings -> Secrets and variables -> Actions -> Repository variables。
