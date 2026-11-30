@@ -2091,6 +2091,8 @@ worker 会把 `triggered`、`skipped`、`degraded`、`failed` 写入 `alert_trig
 
 默认每个工作日北京时间 16:45 触发 `00-daily-analysis.yml`：更新并校验当天 A 股日线包 → 规则筛选 → AI 逐策略复核 → 生成 AlphaSift 研报与独立飞书简报 → 合并候选与固定自选股 → DSA 深入分析及通知。触发时间不是完成时间，首次 250 日日线回填可能较慢，后续复用 Actions 私有缓存。
 
+北京时间 17:23 另有一次漏触发检查。两次定时任务共用并发组，先启动的任务按北京时间日期登记运行记录。当天已有登记时，后到的自动任务跳过分析。默认分支上的手动完整联动也会登记，手动运行仍可主动重试。已启动但分析失败时请查看原运行并手动重试。两个时点都依赖 GitHub 定时服务。
+
 工作流检出同一 owner 下 `alphasift` 的 `main`，在独立虚拟环境运行；没有把其源码复制进 DSA。模型复用 DSA 仓库已有的 `OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL`，或显式 `LITELLM_MODEL`；无前缀的 `OPENAI_MODEL` 通过 `openai/` 协议路由调用。飞书复用本仓库的 `FEISHU_WEBHOOK_URL`、可选 `FEISHU_WEBHOOK_SECRET` 和 `FEISHU_WEBHOOK_KEYWORD`，搜索复用 `SERPAPI_API_KEYS` / `TAVILY_API_KEYS`。另一个仓库中的 Secrets 不会自动共享。AlphaSift 的 `LLM_MAX_TOKENS` 默认设为 16384、`LLM_TIMEOUT_SEC` 默认 120 秒，可用同名 Repository Variables 调整，以避免 DeepSeek 输出被 8192 token 上限截断；这些覆盖值仅作用于 AlphaSift 步骤。本联动只使用 DeepSeek/OpenAI 兼容路径，不增加应用 `.env`、API、Web、Desktop 或 Docker 配置。
 
 所有非空规则策略必须有成功的 AI 复核，只从实际获得 `llm_score` 的 AI 候选中选股；空规则策略不要求 AI 结果。优先按不同策略命中数、其次平均评分排序，最多 5 只，排除 AI 输出或公告抽检已标记风险的候选。抽检未标记不代表没有风险。固定 `STOCK_LIST` 为可选项：未配置、空字符串或仅含空白/分隔符时，只分析 AlphaSift 候选；填写时与候选合并去重。固定名单不经过候选风险过滤，仍由 DSA 分析。不会默认添加 `600519` 或其他股票，也不会自动改写 Secrets；最终非空名单通过 `--stocks` 显式传入 DSA，避免应用默认名单介入。手动取消 `auto_select` 后如未填写固定名单，`full` / `stocks-only` 会在调用模型之前明确报错；`market-only` 允许空名单。已有 Repository / Environment 的 `STOCK_LIST` 配置仍生效，如不再需要固定股票需删除对应配置。
